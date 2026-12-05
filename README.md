@@ -26,13 +26,30 @@ uses the platform font everywhere.
 
 ## What is measured
 
-The engine's `FrameTiming` for every frame the script causes:
+Before a run the app asks for a frame on every vsync for about a second
+and measures the gaps: the **refresh rate it really gets**, which sets the
+frame budget. The platform's own figure is a constant 60 on the web, and a
+browser or an iPhone in Low Power Mode may give less than the display can.
+Safari caps pages at 60 Hz unless its "Prefer Page Rendering Updates near
+60fps" feature flag is off; Chrome follows the display.
+
+What reached the screen, from the frames' own vsync stamps, GPU included:
+
+- **FPS**: frames shown per second while something moved.
+- **Dropped**: vsyncs that showed no new frame after a frame that asked
+  for the next one. A frame the GPU is still drawing holds back the next
+  vsync, so this is the render cost the raster time cannot show on the web.
+
+The engine's `FrameTiming`, CPU time:
 
 - **Build**: UI-thread time (build, layout, paint).
 - **Raster**: raster-thread time (on the web, until commands reach the GPU).
-- **Missed**: frames whose build or raster took longer than one refresh
-  interval (8.3 ms at 120 Hz): Flutter's own definition of jank.
-- **FPS** (scroll only): frames over the frames' own time span.
+- **Missed (CPU)**: frames whose build or raster took longer than one
+  refresh: Flutter's own definition of jank.
+
+The overlays are also reported **one by one**: the worst frame the first
+time each opened and the second, and the frames dropped. A cost paid once
+(a shader compiled the first time a surface is shown) stands out there.
 
 With several rounds, the modes run in alternating order and the frames of
 all rounds are pooled.
@@ -54,7 +71,8 @@ flutter run --profile -d <iPhone> --dart-define=AUTORUN=true
 ```
 
 The results show in the app (**Copy JSON** copies them) and are printed to
-the log as one `UNA_PERF_RESULT {…}` line. In a browser, `?autorun=1` starts
+the log as numbered `UNA_PERF_RESULT 1/n …` lines (iOS cuts a log line off at
+about a kilobyte); join the pieces in order. In a browser, `?autorun=1` starts
 a run on load.
 
 iOS runs at 120 Hz on a ProMotion iPhone because `Info.plist` sets

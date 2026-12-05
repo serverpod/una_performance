@@ -40,6 +40,10 @@ class BenchRunner extends ChangeNotifier {
   DateTime? get finishedAt => _finishedAt;
   DateTime? _finishedAt;
 
+  /// The refresh measured at the start of the last run.
+  Refresh? get refresh => _refresh;
+  Refresh? _refresh;
+
   void toggleMode(SubjectMode mode) {
     if (!modes.remove(mode)) modes.add(mode);
     notifyListeners();
@@ -72,8 +76,10 @@ class BenchRunner extends ChangeNotifier {
     if (_running || modes.isEmpty || scenarios.isEmpty) return;
     _running = true;
     _results = const [];
-    final budget = frameBudgetMs();
-    final pooled = <(SubjectMode, Scenario), List<FrameTiming>>{};
+    _status = 'Measuring the refresh rate';
+    notifyListeners();
+    final refresh = _refresh = await _measureRefresh();
+    final pooled = <(SubjectMode, Scenario), List<Measurement>>{};
     final orderedModes = SubjectMode.values.where(modes.contains).toList();
     final orderedScenarios = Scenario.values.where(scenarios.contains).toList();
 
@@ -96,10 +102,10 @@ class BenchRunner extends ChangeNotifier {
           // ignore: use_build_context_synchronously
           await _precache(hooks.context);
           await _prepare(scenario, hooks);
-          final timings = await _measure(
+          final measurement = await _measure(
             () => _play(scenario, hooks, controller),
           );
-          (pooled[(mode, scenario)] ??= []).addAll(timings);
+          (pooled[(mode, scenario)] ??= []).add(measurement);
           _active = null;
           _status = '';
           notifyListeners();
@@ -114,15 +120,26 @@ class BenchRunner extends ChangeNotifier {
           RunResult(
             mode: mode,
             scenario: scenario,
-            budgetMs: budget,
-            timings: pooled[(mode, scenario)] ?? const [],
+            refresh: refresh,
+            measurements: pooled[(mode, scenario)] ?? const [],
           ),
     ];
     _finishedAt = DateTime.now();
     _running = false;
     notifyListeners();
-    // One line a script can pick out of the device log.
-    debugPrint('UNA_PERF_RESULT ${jsonEncode(toJson())}');
+    // Lines a script can pick out of the device log and join. iOS cuts a
+    // log line off at about a kilobyte, so the JSON goes out in numbered
+    // pieces: `UNA_PERF_RESULT 2/5 <piece>`.
+    final text = jsonEncode(toJson());
+    const piece = 800;
+    final count = (text.length / piece).ceil();
+    for (var i = 0; i < count; i++) {
+      final end = (i + 1) * piece;
+      debugPrint(
+        'UNA_PERF_RESULT ${i + 1}/$count '
+        '${text.substring(i * piece, end > text.length ? text.length : end)}',
+      );
+    }
   }
 
   Map<String, Object?> toJson() {
@@ -139,8 +156,7 @@ class BenchRunner extends ChangeNotifier {
           : kProfileMode
           ? 'profile'
           : 'debug',
-      'refreshRate':
-          PlatformDispatcher.instance.displays.firstOrNull?.refreshRate,
+      'refresh': _refresh?.toJson(),
       'screen':
           '${size.width.round()}x${size.height.round()} @${view.devicePixelRatio}x',
       'rounds': rounds,
@@ -199,40 +215,81 @@ class BenchRunner extends ChangeNotifier {
           curve: Curves.easeOutCubic,
         );
       case Scenario.overlays:
-        const hold = 1000;
-        const gap = 700;
-        for (var i = 0; i < 2; i++) {
-          hooks.openDialog();
-          await _wait(hold);
-          controller.popRoute();
-          await _wait(gap);
-          hooks.openSheet();
-          await _wait(hold);
-          controller.popRoute();
-          await _wait(gap);
-          hooks.openMenu();
-          await _wait(hold);
-          hooks.closeMenu();
-          await _wait(gap);
-          hooks.showTooltip();
-          await _wait(hold);
-          hooks.hideTooltip();
-          await _wait(gap);
+        // Each overlay is a step: its frames, from opening to the end of
+        // the pause after closing, are reported on their own, so a cost
+        // paid once (the first time a surface is shown) stands out.
+        Future<void> step(
+          String name,
+          VoidCallback open,
+          VoidCallback close,
+        ) async {
+          _step = name;
+          open();
+          await _wait(1000);
+          close();
+          await _wait(700);
+          _step = null;
+        }
+
+        for (var i = 1; i <= 2; i++) {
+          await step('dialog $i', hooks.openDialog, controller.popRoute);
+          await step('sheet $i', hooks.openSheet, controller.popRoute);
+          await step('menu $i', hooks.openMenu, hooks.closeMenu);
+          await step('tooltip $i', hooks.showTooltip, hooks.hideTooltip);
         }
     }
   }
 
+  /// Asks for a frame on every vsync for a moment and measures the gaps:
+  /// the refresh rate the app really gets. The platform's own figure is a
+  /// constant 60 on the web, and an iPhone in Low Power Mode or a browser
+  /// that caps pages reports more than it gives.
+  Future<Refresh> _measureRefresh() async {
+    final binding = SchedulerBinding.instance;
+    final stamps = <int>[];
+    final done = Completer<void>();
+    void tick(Duration _) {
+      stamps.add(binding.currentSystemFrameTimeStamp.inMicroseconds);
+      if (stamps.length < 100) {
+        binding.scheduleFrameCallback(tick);
+      } else if (!done.isCompleted) {
+        done.complete();
+      }
+    }
+
+    binding.scheduleFrameCallback(tick);
+    binding.scheduleFrame();
+    await done.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+    // The first frames may come before the display has ramped up.
+    final steady = stamps.length > 20 ? stamps.sublist(10) : stamps;
+    final refresh = Refresh.fromStamps(
+      steady,
+      reportedHz: PlatformDispatcher.instance.displays.firstOrNull?.refreshRate,
+    );
+    debugPrint(
+      'una_performance: refresh ${refresh.hz.toStringAsFixed(1)} Hz measured, '
+      '${refresh.reportedHz} reported',
+    );
+    return refresh;
+  }
+
   bool _frameCallbackAdded = false;
   bool _measuring = false;
-  int? _first;
-  int? _last;
+  String? _step;
+  final _frames = <FrameRecord>[];
 
+  /// Runs after build, layout and paint, so a ticker that wants the next
+  /// frame has asked for it by now.
   void _onFrame(Duration _) {
     if (!_measuring) return;
-    final stamp =
-        SchedulerBinding.instance.currentSystemFrameTimeStamp.inMicroseconds;
-    _first ??= stamp;
-    _last = stamp;
+    final binding = SchedulerBinding.instance;
+    _frames.add(
+      FrameRecord(
+        stamp: binding.currentSystemFrameTimeStamp.inMicroseconds,
+        wantsNext: binding.hasScheduledFrame,
+        step: _step,
+      ),
+    );
   }
 
   /// Plays [script] and returns the timings of the frames it caused.
@@ -241,7 +298,7 @@ class BenchRunner extends ChangeNotifier {
   /// so the window is marked with the frames' own vsync stamps (the
   /// framework's `currentSystemFrameTimeStamp` is on the same clock) and a
   /// forced frame afterwards flushes the last batch.
-  Future<List<FrameTiming>> _measure(Future<void> Function() script) async {
+  Future<Measurement> _measure(Future<void> Function() script) async {
     final binding = SchedulerBinding.instance;
     final timings = <FrameTiming>[];
     void collect(List<FrameTiming> batch) => timings.addAll(batch);
@@ -250,8 +307,8 @@ class BenchRunner extends ChangeNotifier {
       _frameCallbackAdded = true;
       binding.addPersistentFrameCallback(_onFrame);
     }
-    _first = null;
-    _last = null;
+    _frames.clear();
+    _step = null;
 
     // Flush whatever is pending from before.
     binding.scheduleForcedFrame();
@@ -268,9 +325,11 @@ class BenchRunner extends ChangeNotifier {
     await _wait(300);
     binding.removeTimingsCallback(collect);
 
-    final first = _first, last = _last;
-    if (first == null || last == null) return timings;
-    final slack = (frameBudgetMs() * 2000).round();
+    final frames = [..._frames];
+    _frames.clear();
+    if (frames.isEmpty) return Measurement(timings: timings, frames: frames);
+    final first = frames.first.stamp, last = frames.last.stamp;
+    final slack = ((_refresh?.intervalMs ?? 16.7) * 2000).round();
     final window = [
       for (final t in timings)
         if (t.timestampInMicroseconds(FramePhase.vsyncStart) >= first - slack &&
@@ -284,9 +343,12 @@ class BenchRunner extends ChangeNotifier {
     // A platform whose stamps are on another clock: keep all but the
     // forced flush frames.
     if (window.isEmpty && timings.length > 3) {
-      return timings.sublist(0, timings.length - 3);
+      return Measurement(
+        timings: timings.sublist(0, timings.length - 3),
+        frames: frames,
+      );
     }
-    return window;
+    return Measurement(timings: window, frames: frames);
   }
 }
 

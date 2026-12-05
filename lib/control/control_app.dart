@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -158,6 +159,8 @@ class _Results extends StatelessWidget {
     final theme = UnaTheme.of(context);
     final json = runner.toJson();
     final results = runner.results;
+    final refresh = runner.refresh;
+    final reported = refresh?.reportedHz;
     return UnaColumn(
       gap: GapSize.md,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -166,13 +169,14 @@ class _Results extends StatelessWidget {
         Text('Results', style: theme.textTheme.h4),
         Text(
           '${json['platform']} · ${json['buildMode']} · '
-          '${(json['refreshRate'] as double?)?.round() ?? '?'} Hz · '
+          '${refresh == null ? '?' : refresh.hz.toStringAsFixed(0)} Hz measured'
+          '${reported == null ? '' : ' (${reported.round()} reported)'} · '
           '${json['screen']} · budget '
           '${results.first.budgetMs.toStringAsFixed(1)} ms per frame',
           style: theme.textTheme.muted,
         ),
         for (final scenario in Scenario.values)
-          if (results.any((r) => r.scenario == scenario))
+          if (results.any((r) => r.scenario == scenario)) ...[
             _ScenarioCard(
               scenario: scenario,
               results: [
@@ -180,6 +184,16 @@ class _Results extends StatelessWidget {
                   if (r.scenario == scenario) r,
               ],
             ),
+            if (results.any(
+              (r) => r.scenario == scenario && r.steps.isNotEmpty,
+            ))
+              _StepsCard(
+                results: [
+                  for (final r in results)
+                    if (r.scenario == scenario) r,
+                ],
+              ),
+          ],
         UnaButton.outline(
           onPressed: () {
             Clipboard.setData(
@@ -199,6 +213,40 @@ class _Results extends StatelessWidget {
   }
 }
 
+/// Text styles shared by the result tables.
+class _TableStyles {
+  _TableStyles(UnaThemeData theme)
+    : head = theme.textTheme.caption.copyWith(fontWeight: FontWeight.w600),
+      cell = theme.textTheme.small.copyWith(
+        color: theme.colorScheme.foreground,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      note = theme.textTheme.caption.copyWith(
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      bad = theme.colorScheme.destructive;
+
+  final TextStyle head;
+  final TextStyle cell;
+  final TextStyle note;
+  final Color bad;
+}
+
+Widget _pad(Widget child) => Padding(
+  padding: const EdgeInsets.symmetric(vertical: 6),
+  child: child,
+);
+
+TableRow _modeHeader(List<RunResult> results, _TableStyles styles) => TableRow(
+  children: [
+    const SizedBox.shrink(),
+    for (final r in results)
+      _pad(
+        Text(r.mode.shortLabel, textAlign: TextAlign.end, style: styles.head),
+      ),
+  ],
+);
+
 class _ScenarioCard extends StatelessWidget {
   const _ScenarioCard({required this.scenario, required this.results});
 
@@ -207,90 +255,84 @@ class _ScenarioCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = UnaTheme.of(context);
-    final scheme = theme.colorScheme;
-    final head = theme.textTheme.caption.copyWith(fontWeight: FontWeight.w600);
-    final cell = theme.textTheme.small.copyWith(
-      color: scheme.foreground,
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
-    final delta = theme.textTheme.caption.copyWith(
-      fontFeatures: const [FontFeature.tabularFigures()],
-    );
+    final styles = _TableStyles(UnaTheme.of(context));
     final baseline = results
         .where((r) => r.mode == SubjectMode.material)
         .firstOrNull;
 
     String ms(double v) => v.toStringAsFixed(1);
+    String pct(double v) => '${v.toStringAsFixed(1)}%';
 
     // One row per metric, one column per mode: three narrow columns fit a
-    // phone. Lower is better in every row but FPS.
+    // phone. Lower is better in every row but FPS. The third field, when
+    // there is one, is compared with Material; the fourth marks a bad cell.
     final rows =
-        <(String, String Function(RunResult), double Function(RunResult)?)>[
-          if (scenario == Scenario.scroll)
-            ('FPS', (r) => r.fps.toStringAsFixed(0), null),
+        <
           (
-            'Missed frames',
-            (r) => '${r.missedPercent.toStringAsFixed(1)}%',
+            String,
+            String Function(RunResult),
+            double Function(RunResult)?,
+            bool Function(RunResult)?,
+          )
+        >[
+          ('FPS', (r) => r.cadence.fps.toStringAsFixed(0), null, null),
+          (
+            'Dropped',
+            (r) => pct(r.cadence.droppedPercent),
             null,
+            (r) => r.cadence.droppedPercent > 5,
           ),
-          ('Build p50', (r) => ms(r.build.p50), (r) => r.build.p50),
-          ('Build p90', (r) => ms(r.build.p90), (r) => r.build.p90),
-          ('Raster p50', (r) => ms(r.raster.p50), (r) => r.raster.p50),
-          ('Raster p90', (r) => ms(r.raster.p90), (r) => r.raster.p90),
-          ('Worst frame', (r) => ms(r.worst), (r) => r.worst),
+          (
+            'Missed (CPU)',
+            (r) => pct(r.missedPercent),
+            null,
+            (r) => r.missedPercent > 5,
+          ),
+          ('Build p50', (r) => ms(r.build.p50), (r) => r.build.p50, null),
+          ('Build p90', (r) => ms(r.build.p90), (r) => r.build.p90, null),
+          ('Raster p50', (r) => ms(r.raster.p50), (r) => r.raster.p50, null),
+          ('Raster p90', (r) => ms(r.raster.p90), (r) => r.raster.p90, null),
+          ('Worst frame', (r) => ms(r.worst), (r) => r.worst, null),
         ];
-
-    Widget pad(Widget child) => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: child,
-    );
 
     return UnaCard(
       title: Text(scenario.label),
       description: Text(
-        'Milliseconds per frame on the UI thread (build) and the raster '
-        'thread. A missed frame took longer than one refresh '
-        '(${results.first.budgetMs.toStringAsFixed(1)} ms) for either. '
-        'Percentages compare with Material.',
+        'FPS and dropped frames count what reached the screen while '
+        'something moved, GPU included. Build (UI thread), raster and missed '
+        'frames are the engine’s CPU times; on the web, raster ends when the '
+        'commands reach the GPU. Milliseconds; a frame has '
+        '${results.first.budgetMs.toStringAsFixed(1)} ms. Percentages '
+        'compare with Material.',
       ),
       child: Table(
         columnWidths: const {0: FlexColumnWidth(1.4)},
         defaultVerticalAlignment: TableCellVerticalAlignment.middle,
         children: [
-          TableRow(
-            children: [
-              const SizedBox.shrink(),
-              for (final r in results)
-                pad(
-                  Text(
-                    r.mode.shortLabel,
-                    textAlign: TextAlign.end,
-                    style: head,
-                  ),
-                ),
-            ],
-          ),
-          for (final (name, format, value) in rows)
+          _modeHeader(results, styles),
+          for (final (name, format, value, isBad) in rows)
             TableRow(
               children: [
-                pad(Text(name, style: head)),
+                _pad(Text(name, style: styles.head)),
                 for (final r in results)
-                  pad(
+                  _pad(
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
                           format(r),
-                          style: name == 'Missed frames' && r.missedPercent > 5
-                              ? cell.copyWith(color: scheme.destructive)
-                              : cell,
+                          style: isBad != null && isBad(r)
+                              ? styles.cell.copyWith(color: styles.bad)
+                              : styles.cell,
                         ),
                         if (value != null &&
                             baseline != null &&
                             r.mode != SubjectMode.material)
-                          Text(_delta(value(r), value(baseline)), style: delta),
+                          Text(
+                            _delta(value(r), value(baseline)),
+                            style: styles.note,
+                          ),
                       ],
                     ),
                   ),
@@ -304,5 +346,83 @@ class _ScenarioCard extends StatelessWidget {
   static String _delta(double value, double baseline) {
     final d = relative(value, baseline);
     return '${d >= 0 ? '+' : ''}${d.toStringAsFixed(0)}%';
+  }
+}
+
+/// The overlays one by one: the worst frame the first time each was shown
+/// and the second, and the frames dropped across both.
+class _StepsCard extends StatelessWidget {
+  const _StepsCard({required this.results});
+
+  final List<RunResult> results;
+
+  @override
+  Widget build(BuildContext context) {
+    final styles = _TableStyles(UnaTheme.of(context));
+    final kinds = <String>{
+      for (final r in results)
+        for (final s in r.steps) s.kind,
+    }.toList();
+
+    return UnaCard(
+      title: const Text('Each overlay'),
+      description: const Text(
+        'Worst frame in milliseconds, the first time it opened / the '
+        'second; under it, frames dropped across both. A cost paid only '
+        'the first time (a shader compiled, an image decoded) shows on the '
+        'left.',
+      ),
+      child: Table(
+        columnWidths: const {0: FlexColumnWidth(1.1)},
+        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+        children: [
+          _modeHeader(results, styles),
+          for (final kind in kinds)
+            TableRow(
+              children: [
+                _pad(Text(kind, style: styles.head)),
+                for (final r in results) _cell(r, kind, styles),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(RunResult r, String kind, _TableStyles styles) {
+    final steps = r.steps.where((s) => s.kind == kind).toList();
+    final first = steps.where((s) => s.time == 1).firstOrNull;
+    final later = steps.where((s) => s.time > 1).toList();
+    final laterWorst = later.isEmpty
+        ? null
+        : later.map((s) => s.worst).reduce(math.max);
+    final dropped = steps.fold(0, (sum, s) => sum + s.cadence.dropped);
+    String ms(double? v) => v == null ? '–' : v.toStringAsFixed(0);
+    final budget = r.budgetMs;
+    TextStyle styleFor(double? v) => v != null && v > budget
+        ? styles.cell.copyWith(color: styles.bad)
+        : styles.cell;
+    return _pad(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: ms(first?.worst),
+                  style: styleFor(first?.worst),
+                ),
+                TextSpan(text: ' / ', style: styles.cell),
+                TextSpan(text: ms(laterWorst), style: styleFor(laterWorst)),
+              ],
+            ),
+            textAlign: TextAlign.end,
+          ),
+          Text('$dropped dropped', style: styles.note),
+        ],
+      ),
+    );
   }
 }
