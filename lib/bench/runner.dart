@@ -8,6 +8,8 @@ import 'package:flutter/widgets.dart';
 
 import '../data.dart';
 import 'device.dart';
+import 'page_store_stub.dart'
+    if (dart.library.js_interop) 'page_store_web.dart';
 import 'stats.dart';
 import 'subject.dart';
 
@@ -77,6 +79,11 @@ class BenchRunner extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether each mode's run gets a page of its own: in a browser, where
+  /// the GPU programs one mode compiled would otherwise spare the next the
+  /// cost of their first use.
+  bool get freshPagePerRun => canReload;
+
   Future<void> run() async {
     if (_running || modes.isEmpty || scenarios.isEmpty) return;
     _running = true;
@@ -87,10 +94,10 @@ class BenchRunner extends ChangeNotifier {
     _status = 'Probing the device';
     notifyListeners();
     _device = await DeviceProbe.run();
-    final pooled = <(SubjectMode, Scenario), List<Measurement>>{};
     final orderedModes = SubjectMode.values.where(modes.contains).toList();
     final orderedScenarios = Scenario.values.where(scenarios.contains).toList();
 
+    final plan = <_PlannedRun>[];
     for (var round = 0; round < rounds; round++) {
       for (final scenario in orderedScenarios) {
         // Alternate the order of the modes each round, so none always
@@ -99,29 +106,139 @@ class BenchRunner extends ChangeNotifier {
             ? orderedModes.reversed.toList()
             : orderedModes;
         for (final mode in roundModes) {
-          _status =
-              '${scenario.label} · ${mode.label}'
-              '${rounds > 1 ? ' · round ${round + 1} of $rounds' : ''}';
-          final controller = SubjectController(mode);
-          _active = controller;
-          notifyListeners();
-          final hooks = await controller.ready;
-          // The screen that has just attached itself: mounted.
-          // ignore: use_build_context_synchronously
-          await _precache(hooks.context);
-          await _prepare(scenario, hooks);
-          final measurement = await _measure(
-            () => _play(scenario, hooks, controller),
-          );
-          (pooled[(mode, scenario)] ??= []).add(measurement);
-          _active = null;
-          _status = '';
-          notifyListeners();
-          await _wait(600);
+          plan.add(_PlannedRun(round, scenario, mode));
         }
       }
     }
 
+    if (freshPagePerRun) {
+      // The probe compiled a blur of its own: the first run starts on a
+      // page that has drawn nothing yet, as every other does.
+      _store(
+        _PendingRun(
+          plan: plan,
+          next: 0,
+          rounds: rounds,
+          modes: orderedModes,
+          scenarios: orderedScenarios,
+          refresh: refresh,
+          device: _device,
+          measurements: const [],
+          startedAt: DateTime.now(),
+        ),
+      );
+      _status = 'Starting the first run on a fresh page';
+      notifyListeners();
+      await _wait(300);
+      reloadPage();
+      return;
+    }
+
+    final measured = <Measurement>[];
+    for (final planned in plan) {
+      measured.add(await _runOne(planned));
+      await _wait(600);
+    }
+    _finish(orderedModes, orderedScenarios, plan, measured);
+  }
+
+  /// Carries on a run started on an earlier page, if there is one: plays
+  /// the next planned run and reloads, or, after the last, shows the
+  /// results. Returns whether it did.
+  Future<bool> resumePending() async {
+    final text = readPendingRun();
+    if (text == null) return false;
+    _PendingRun pending;
+    try {
+      pending = _PendingRun.fromStore(
+        jsonDecode(text) as Map<String, Object?>,
+      );
+    } on Object catch (error) {
+      debugPrint('una_performance: dropped an unreadable run ($error)');
+      writePendingRun(null);
+      return false;
+    }
+    // A run left behind (a closed tab restored, a crash) is not resumed.
+    if (DateTime.now().difference(pending.startedAt) >
+            const Duration(minutes: 30) ||
+        pending.next >= pending.plan.length) {
+      writePendingRun(null);
+      return false;
+    }
+    _running = true;
+    _refresh = pending.refresh;
+    _device = pending.device;
+    rounds = pending.rounds;
+    modes
+      ..clear()
+      ..addAll(pending.modes);
+    scenarios
+      ..clear()
+      ..addAll(pending.scenarios);
+    notifyListeners();
+
+    final measurement = await _runOne(
+      pending.plan[pending.next],
+      page: pending.next + 1,
+      pages: pending.plan.length,
+    );
+    final measured = [...pending.measurements, measurement];
+    final next = pending.next + 1;
+    if (next < pending.plan.length) {
+      _store(pending.copyWith(next: next, measurements: measured));
+      _status = 'Next run on a fresh page';
+      notifyListeners();
+      await _wait(300);
+      reloadPage();
+      return true;
+    }
+    writePendingRun(null);
+    _finish(pending.modes, pending.scenarios, pending.plan, measured);
+    return true;
+  }
+
+  void _store(_PendingRun pending) {
+    writePendingRun(jsonEncode(pending.toStore()));
+  }
+
+  Future<Measurement> _runOne(
+    _PlannedRun planned, {
+    int? page,
+    int? pages,
+  }) async {
+    final _PlannedRun(:round, :scenario, :mode) = planned;
+    _status =
+        '${scenario.label} · ${mode.label}'
+        '${rounds > 1 ? ' · round ${round + 1} of $rounds' : ''}'
+        '${page != null ? ' · $page of $pages' : ''}';
+    final controller = SubjectController(mode);
+    _active = controller;
+    notifyListeners();
+    final hooks = await controller.ready;
+    // The screen that has just attached itself: mounted.
+    // ignore: use_build_context_synchronously
+    await _precache(hooks.context);
+    await _prepare(scenario, hooks);
+    final measurement = await _measure(
+      () => _play(scenario, hooks, controller),
+    );
+    _active = null;
+    _status = '';
+    notifyListeners();
+    return measurement;
+  }
+
+  void _finish(
+    List<SubjectMode> orderedModes,
+    List<Scenario> orderedScenarios,
+    List<_PlannedRun> plan,
+    List<Measurement> measured,
+  ) {
+    final pooled = <(SubjectMode, Scenario), List<Measurement>>{};
+    for (var i = 0; i < measured.length; i++) {
+      (pooled[(plan[i].mode, plan[i].scenario)] ??= []).add(measured[i]);
+    }
+    final refresh = _refresh!;
     _results = [
       for (final scenario in orderedScenarios)
         for (final mode in orderedModes)
@@ -134,6 +251,7 @@ class BenchRunner extends ChangeNotifier {
     ];
     _finishedAt = DateTime.now();
     _running = false;
+    _status = '';
     notifyListeners();
     // Lines a script can pick out of the device log and join. iOS cuts a
     // log line off at about a kilobyte, so the JSON goes out in numbered
@@ -169,6 +287,7 @@ class BenchRunner extends ChangeNotifier {
       'screen':
           '${size.width.round()}x${size.height.round()} @${view.devicePixelRatio}x',
       'rounds': rounds,
+      'freshPagePerRun': freshPagePerRun,
       'results': [for (final r in _results) r.toJson()],
     };
   }
@@ -362,3 +481,101 @@ class BenchRunner extends ChangeNotifier {
 }
 
 Future<void> _wait(int ms) => Future<void>.delayed(Duration(milliseconds: ms));
+
+/// One play of one scenario in one mode.
+class _PlannedRun {
+  const _PlannedRun(this.round, this.scenario, this.mode);
+
+  final int round;
+  final Scenario scenario;
+  final SubjectMode mode;
+
+  List<Object?> toStore() => [round, scenario.name, mode.name];
+
+  factory _PlannedRun.fromStore(List<Object?> json) => _PlannedRun(
+    json[0]! as int,
+    Scenario.values.byName(json[1]! as String),
+    SubjectMode.values.byName(json[2]! as String),
+  );
+}
+
+/// A run across pages, kept in the browser's session storage between them.
+class _PendingRun {
+  const _PendingRun({
+    required this.plan,
+    required this.next,
+    required this.rounds,
+    required this.modes,
+    required this.scenarios,
+    required this.refresh,
+    required this.device,
+    required this.measurements,
+    required this.startedAt,
+  });
+
+  final List<_PlannedRun> plan;
+
+  /// The index in [plan] of the run the next page plays.
+  final int next;
+  final int rounds;
+  final List<SubjectMode> modes;
+  final List<Scenario> scenarios;
+  final Refresh refresh;
+  final DeviceProbe? device;
+
+  /// One for each run in [plan] before [next].
+  final List<Measurement> measurements;
+  final DateTime startedAt;
+
+  _PendingRun copyWith({int? next, List<Measurement>? measurements}) =>
+      _PendingRun(
+        plan: plan,
+        next: next ?? this.next,
+        rounds: rounds,
+        modes: modes,
+        scenarios: scenarios,
+        refresh: refresh,
+        device: device,
+        measurements: measurements ?? this.measurements,
+        startedAt: startedAt,
+      );
+
+  Map<String, Object?> toStore() => {
+    'plan': [for (final p in plan) p.toStore()],
+    'next': next,
+    'rounds': rounds,
+    'modes': [for (final m in modes) m.name],
+    'scenarios': [for (final s in scenarios) s.name],
+    'refresh': refresh.toStore(),
+    'device': device?.toStore(),
+    'measurements': [for (final m in measurements) m.toStore()],
+    'startedAt': startedAt.toIso8601String(),
+  };
+
+  factory _PendingRun.fromStore(Map<String, Object?> json) => _PendingRun(
+    plan: [
+      for (final p in json['plan']! as List<Object?>)
+        _PlannedRun.fromStore(p! as List<Object?>),
+    ],
+    next: json['next']! as int,
+    rounds: json['rounds']! as int,
+    modes: [
+      for (final m in json['modes']! as List<Object?>)
+        SubjectMode.values.byName(m! as String),
+    ],
+    scenarios: [
+      for (final s in json['scenarios']! as List<Object?>)
+        Scenario.values.byName(s! as String),
+    ],
+    refresh: Refresh.fromStore(json['refresh']! as Map<String, Object?>),
+    device: switch (json['device']) {
+      final Map<String, Object?> d => DeviceProbe.fromStore(d),
+      _ => null,
+    },
+    measurements: [
+      for (final m in json['measurements']! as List<Object?>)
+        Measurement.fromStore(m! as Map<String, Object?>),
+    ],
+    startedAt: DateTime.parse(json['startedAt']! as String),
+  );
+}

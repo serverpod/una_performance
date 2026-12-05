@@ -63,6 +63,17 @@ class Refresh {
 
   double get hz => 1000 / intervalMs;
 
+  /// What [fromStore] reads back, unrounded.
+  Map<String, Object?> toStore() => {
+    'intervalMs': intervalMs,
+    'reportedHz': reportedHz,
+  };
+
+  factory Refresh.fromStore(Map<String, Object?> json) => Refresh(
+    intervalMs: (json['intervalMs']! as num).toDouble(),
+    reportedHz: (json['reportedHz'] as num?)?.toDouble(),
+  );
+
   Map<String, Object?> toJson() => {
     'measuredHz': _round(hz),
     'intervalMs': _round(intervalMs),
@@ -110,6 +121,14 @@ class FrameRecord {
   final int stamp;
   final bool wantsNext;
   final String? step;
+
+  List<Object?> toStore() => [stamp, wantsNext, step];
+
+  factory FrameRecord.fromStore(List<Object?> json) => FrameRecord(
+    stamp: json[0]! as int,
+    wantsNext: json[1]! as bool,
+    step: json[2] as String?,
+  );
 }
 
 /// What one play of a script recorded.
@@ -118,6 +137,43 @@ class Measurement {
 
   final List<FrameTiming> timings;
   final List<FrameRecord> frames;
+
+  /// Kept between the pages of a run (see `BenchRunner`), as plain lists.
+  Map<String, Object?> toStore() => {
+    'timings': [
+      for (final t in timings)
+        [
+          for (final phase in FramePhase.values)
+            t.timestampInMicroseconds(phase),
+        ],
+    ],
+    'frames': [for (final f in frames) f.toStore()],
+  };
+
+  factory Measurement.fromStore(Map<String, Object?> json) {
+    FrameTiming timing(List<Object?> v) {
+      int at(FramePhase phase) => v[phase.index]! as int;
+      return FrameTiming(
+        vsyncStart: at(FramePhase.vsyncStart),
+        buildStart: at(FramePhase.buildStart),
+        buildFinish: at(FramePhase.buildFinish),
+        rasterStart: at(FramePhase.rasterStart),
+        rasterFinish: at(FramePhase.rasterFinish),
+        rasterFinishWallTime: at(FramePhase.rasterFinishWallTime),
+      );
+    }
+
+    return Measurement(
+      timings: [
+        for (final t in json['timings']! as List<Object?>)
+          timing(t! as List<Object?>),
+      ],
+      frames: [
+        for (final f in json['frames']! as List<Object?>)
+          FrameRecord.fromStore(f! as List<Object?>),
+      ],
+    );
+  }
 
   /// The step each timing belongs to: the one of the frame whose stamp is
   /// nearest its vsync (the two are at most a frame apart, and a step

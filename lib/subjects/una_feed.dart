@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:una/una.dart';
 
@@ -9,15 +10,25 @@ import '../data.dart';
 final _frosted = UnaThemeData(
   liquidGlass: const LiquidGlassTheme(mode: LiquidGlassMode.never),
 );
+
+/// Liquid Glass as an app on an Apple device gets it (`auto`, which in a
+/// phone's browser leaves a sheet solid), and forced on elsewhere, so the
+/// mode means something on Android and Windows too.
 final _liquid = UnaThemeData(
-  liquidGlass: const LiquidGlassTheme(mode: LiquidGlassMode.always),
+  liquidGlass: LiquidGlassTheme(
+    mode:
+        defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.macOS
+        ? LiquidGlassMode.auto
+        : LiquidGlassMode.always,
+  ),
 );
 
-/// Frosted, with nothing blurred behind a dialog or a sheet (their tint
-/// stays).
-final _noBarrierBlur = UnaThemeData(
+/// Frosted, with the page behind a dialog or a sheet blurred in a phone's
+/// browser too, as it was before una left the blur out there.
+final _barrierBlur = UnaThemeData(
   liquidGlass: const LiquidGlassTheme(mode: LiquidGlassMode.never),
-  primaryDialogTheme: const UnaDialogTheme(barrierBlurSigma: 0),
+  primaryDialogTheme: const UnaDialogTheme(barrierBlurInMobileBrowser: true),
 );
 
 /// No backdrop filter anywhere: the style's glass has no blur and every
@@ -42,7 +53,7 @@ final _solid = UnaThemeData(
 /// The theme of each Una mode.
 UnaThemeData unaThemeFor(SubjectMode mode) => switch (mode) {
   SubjectMode.unaLiquid => _liquid,
-  SubjectMode.unaNoBarrierBlur => _noBarrierBlur,
+  SubjectMode.unaBarrierBlur => _barrierBlur,
   SubjectMode.unaSolid => _solid,
   _ => _frosted,
 };

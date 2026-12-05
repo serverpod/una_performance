@@ -39,6 +39,19 @@ class DeviceProbe {
     'probeBlurCostMs': _round(blurCostMs),
   };
 
+  /// What [fromStore] reads back, unrounded.
+  Map<String, Object?> toStore() => {
+    'signals': signals,
+    'plainMs': plainMs,
+    'blurMs': blurMs,
+  };
+
+  factory DeviceProbe.fromStore(Map<String, Object?> json) => DeviceProbe(
+    signals: Map<String, Object?>.from(json['signals']! as Map),
+    plainMs: (json['plainMs']! as num).toDouble(),
+    blurMs: (json['blurMs']! as num).toDouble(),
+  );
+
   static double _round(double v) => (v * 100).roundToDouble() / 100;
 
   /// Blur sigma of the probe, in logical pixels: the default look's glass.

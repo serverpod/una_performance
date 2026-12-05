@@ -53,9 +53,10 @@ class _ControlScreen extends StatelessWidget {
               Text(
                 'The same feed, built five ways: with Flutter’s Material '
                 'widgets, with Una and its frosted glass, with Una on Liquid '
-                'Glass, and with Una’s glass taken away a piece at a time. '
-                'Each scenario plays the same script in every mode while the '
-                'engine’s frame timings are recorded.',
+                'Glass, with the blur behind overlays put back, and with no '
+                'glass at all. Each scenario plays the same script in every '
+                'mode while the engine’s frame timings are recorded; in a '
+                'browser each run starts on a fresh page.',
                 style: theme.textTheme.muted,
               ),
               if (!kReleaseMode && !kProfileMode)

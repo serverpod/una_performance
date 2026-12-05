@@ -8,8 +8,8 @@ plays the same scripts in each:
 | --- | --- |
 | **Material** | `MaterialApp`, Material 3: `Scaffold`, `SliverAppBar.large`, `Card`, `ActionChip`, `TextButton`, `NavigationBar`, `AlertDialog`, `showModalBottomSheet`, `MenuAnchor`, `Tooltip`. |
 | **Una** | `UnaApp` on the default look with Liquid Glass off (`LiquidGlassMode.never`): una's frosted bars, popovers and sheets. |
-| **Una Liquid Glass** | The same app with Liquid Glass on (`LiquidGlassMode.always`). On iOS this is the premium shader tier; in a browser, the package's standard tier. |
-| **Una, no barrier blur** | Una with nothing blurred behind dialogs and sheets (`UnaDialogTheme(barrierBlurSigma: 0)`); their tint stays. |
+| **Una Liquid Glass** | The same app with Liquid Glass on: `LiquidGlassMode.auto` on iOS and macOS, as an app gets it (in a phone's browser a sheet is then solid), `always` elsewhere. On iOS this is the premium shader tier; in a browser, the package's standard tier. |
+| **Una, blur behind overlays** | Una with the page behind dialogs and sheets blurred in a phone's browser too (`UnaDialogTheme(barrierBlurInMobileBrowser: true)`), as before una left that blur out there. Anywhere else it is the same as **Una**. |
 | **Una, no glass** | Una with no backdrop filter anywhere: the style's glass has no blur and bars, popovers, menus and tooltips are their colour at full opacity. What a fallback for a slow device would switch to. |
 
 ## Scenarios
@@ -21,6 +21,13 @@ plays the same scripts in each:
 - **Overlays**: over the feed (scrolled so photos are under the bars), opens
   and closes a dialog, a bottom sheet, the app bar's menu and a tooltip,
   twice.
+
+In a browser **every run has a page of its own**: the app reloads before
+each mode and scenario and carries the run on in the tab's session
+storage. CanvasKit keeps the GPU programs it has compiled for as long as
+the page lives, and Safari compiles them slowly, so in one page the first
+mode paid for the first use of every blur and the modes after it did not.
+Each mode now pays its own, as a visitor opening the app would.
 
 Every photo is decoded at the same size in every mode and precached before
 a scenario starts, so the libraries are compared, not the image cache. Text

@@ -20,12 +20,13 @@ Future<void> main() async {
   // Una app does.
   await LiquidGlass.initialize();
   runApp(const BenchHost());
-  if (_autorun) {
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await Future<void>.delayed(const Duration(seconds: 2));
-      await BenchRunner.instance.run();
-    });
-  }
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    await Future<void>.delayed(const Duration(seconds: 2));
+    // In a browser a run plays each mode on a page of its own: carry on
+    // with one started on an earlier page before anything else.
+    if (await BenchRunner.instance.resumePending()) return;
+    if (_autorun) await BenchRunner.instance.run();
+  });
 }
 
 /// The root: the control screen between runs, and one subject app, alone at

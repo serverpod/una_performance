@@ -2,16 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-/// The things measured: the same app built five ways. The last two take
-/// Una's glass away a piece at a time, to find what an overlay costs.
+/// The things measured: the same app built five ways. The last two put
+/// back the blur una leaves out in a phone's browser, and take every piece
+/// of glass away, to find what an overlay costs.
 enum SubjectMode {
   material('Material', 'Material', 'Flutter Material 3'),
   unaFrosted('Una', 'Una', 'Una, Liquid Glass off (frosted)'),
   unaLiquid('Una Liquid Glass', 'Liquid', 'Una, Liquid Glass on'),
-  unaNoBarrierBlur(
-    'Una, no barrier blur',
-    'No blur',
-    'Una, frosted, with no blur behind dialogs and sheets',
+  unaBarrierBlur(
+    'Una, blur behind overlays',
+    'Blur',
+    'Una, frosted, with the blur behind dialogs and sheets kept in a '
+        "phone's browser, as before una dropped it there (the same as Una "
+        'elsewhere)',
   ),
   unaSolid(
     'Una, no glass',

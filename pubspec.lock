@@ -274,7 +274,7 @@ packages:
     description:
       path: "."
       ref: main
-      resolved-ref: "2ac23df0028fbcb6fc20935c5daf3c421c221b9d"
+      resolved-ref: "152b94e6a6f641818138bcbb69579579aee02336"
       url: "https://github.com/serverpod/una.git"
     source: git
     version: "0.1.2"
