@@ -1,7 +1,7 @@
 # Una Performance
 
 A frame-time benchmark of [Una](https://github.com/serverpod/una) against a
-standard Flutter Material app. One app builds the same screen three ways and
+standard Flutter Material app. One app builds the same screen five ways and
 plays the same scripts in each:
 
 | Mode | What it is |
@@ -9,6 +9,8 @@ plays the same scripts in each:
 | **Material** | `MaterialApp`, Material 3: `Scaffold`, `SliverAppBar.large`, `Card`, `ActionChip`, `TextButton`, `NavigationBar`, `AlertDialog`, `showModalBottomSheet`, `MenuAnchor`, `Tooltip`. |
 | **Una** | `UnaApp` on the default look with Liquid Glass off (`LiquidGlassMode.never`): una's frosted bars, popovers and sheets. |
 | **Una Liquid Glass** | The same app with Liquid Glass on (`LiquidGlassMode.always`). On iOS this is the premium shader tier; in a browser, the package's standard tier. |
+| **Una, no barrier blur** | Una with nothing blurred behind dialogs and sheets (`UnaDialogTheme(barrierBlurSigma: 0)`); their tint stays. |
+| **Una, no glass** | Una with no backdrop filter anywhere: the style's glass has no blur and bars, popovers, menus and tooltips are their colour at full opacity. What a fallback for a slow device would switch to. |
 
 ## Scenarios
 
@@ -46,6 +48,15 @@ The engine's `FrameTiming`, CPU time:
 - **Raster**: raster-thread time (on the web, until commands reach the GPU).
 - **Missed (CPU)**: frames whose build or raster took longer than one
   refresh: Flutter's own definition of jank.
+
+Before the scenarios, a **device probe** draws one screen of content and
+reads it back, then the same with a full-screen backdrop blur over it
+(sigma 20, the default look's glass): the difference is what one blur
+costs the GPU. In a browser it also records what the page can learn about
+the device (user agent, core count, memory, the WebGL renderer's name).
+Runs on old and new phones side by side show whether any of it predicts
+the dropped frames, which is what an automatic fallback from glass would
+need to know before the first animation.
 
 The overlays are also reported **one by one**: the worst frame the first
 time each opened and the second, and the frames dropped. A cost paid once

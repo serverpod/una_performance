@@ -13,22 +13,56 @@ final _liquid = UnaThemeData(
   liquidGlass: const LiquidGlassTheme(mode: LiquidGlassMode.always),
 );
 
+/// Frosted, with nothing blurred behind a dialog or a sheet (their tint
+/// stays).
+final _noBarrierBlur = UnaThemeData(
+  liquidGlass: const LiquidGlassTheme(mode: LiquidGlassMode.never),
+  primaryDialogTheme: const UnaDialogTheme(barrierBlurSigma: 0),
+);
+
+/// No backdrop filter anywhere: the style's glass has no blur and every
+/// surface that was glass is its colour at full opacity. What a fallback
+/// for a slow device would switch to.
+final _solid = UnaThemeData(
+  liquidGlass: const LiquidGlassTheme(mode: LiquidGlassMode.never),
+  style: StyleTokens.fluid.copyWith(
+    glassBlur: 0,
+    glassSaturation: 1,
+    barOpacity: 1,
+    barOpacityDark: 1,
+    popoverOpacity: 1,
+    popoverOpacityDark: 1,
+    tooltipOpacity: 1,
+    tooltipOpacityDark: 1,
+  ),
+  menuTranslucent: false,
+  primaryDialogTheme: const UnaDialogTheme(barrierBlurSigma: 0),
+);
+
+/// The theme of each Una mode.
+UnaThemeData unaThemeFor(SubjectMode mode) => switch (mode) {
+  SubjectMode.unaLiquid => _liquid,
+  SubjectMode.unaNoBarrierBlur => _noBarrierBlur,
+  SubjectMode.unaSolid => _solid,
+  _ => _frosted,
+};
+
 /// The feed as an Una app: `UnaApp`, `UnaScaffold`, a large
-/// `UnaSliverAppBar`, `UnaCard`s and a `UnaBottomNavigationBar`, with
-/// Liquid Glass off (una's frosted glass) or on.
+/// `UnaSliverAppBar`, `UnaCard`s and a `UnaBottomNavigationBar`, in the
+/// theme of its mode ([unaThemeFor]).
 class UnaSubject extends StatelessWidget {
   const UnaSubject({
     required this.controller,
-    required this.liquidGlass,
+    required this.mode,
     super.key,
   });
 
   final SubjectController controller;
-  final bool liquidGlass;
+  final SubjectMode mode;
 
   @override
   Widget build(BuildContext context) {
-    final theme = liquidGlass ? _liquid : _frosted;
+    final theme = unaThemeFor(mode);
     return SubjectScope(
       controller: controller,
       child: UnaApp(

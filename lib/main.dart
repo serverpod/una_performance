@@ -46,15 +46,10 @@ class BenchHost extends StatelessWidget {
             key: ObjectKey(subject),
             controller: subject,
           ),
-          SubjectMode.unaFrosted => UnaSubject(
+          _ => UnaSubject(
             key: ObjectKey(subject),
             controller: subject,
-            liquidGlass: false,
-          ),
-          SubjectMode.unaLiquid => UnaSubject(
-            key: ObjectKey(subject),
-            controller: subject,
-            liquidGlass: true,
+            mode: subject.mode,
           ),
         };
         if (runner.running) return app;

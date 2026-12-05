@@ -38,20 +38,37 @@ void main() {
           await _frames(tester, 5);
           expect(hooks.scrollController.offset, 4000);
 
+          // The solid mode is the one with no backdrop filter at all,
+          // overlays open or not; off iOS, where Liquid Glass would draw
+          // its own.
+          // (The frosted mode has some, so the finder sees them.)
+          void expectNoFilter() {
+            if (mode == SubjectMode.unaFrosted) {
+              expect(find.byType(BackdropFilter), findsWidgets);
+            }
+            if (mode != SubjectMode.unaSolid) return;
+            expect(find.byType(BackdropFilter), findsNothing);
+          }
+
+          expectNoFilter();
           hooks.openDialog();
           await _frames(tester);
+          expectNoFilter();
           controller.popRoute();
           await _frames(tester);
           hooks.openSheet();
           await _frames(tester);
+          expectNoFilter();
           controller.popRoute();
           await _frames(tester);
           hooks.openMenu();
           await _frames(tester);
+          expectNoFilter();
           hooks.closeMenu();
           await _frames(tester);
           hooks.showTooltip();
           await _frames(tester);
+          expectNoFilter();
           hooks.hideTooltip();
           await _frames(tester);
 

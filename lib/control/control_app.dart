@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:una/una.dart';
 
+import '../bench/device.dart';
 import '../bench/runner.dart';
 import '../bench/stats.dart';
 import '../bench/subject.dart';
@@ -50,10 +51,11 @@ class _ControlScreen extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'The same feed, built three ways: with Flutter’s Material '
-                'widgets, with Una and its frosted glass, and with Una on '
-                'Liquid Glass. Each scenario plays the same script in every '
-                'mode while the engine’s frame timings are recorded.',
+                'The same feed, built five ways: with Flutter’s Material '
+                'widgets, with Una and its frosted glass, with Una on Liquid '
+                'Glass, and with Una’s glass taken away a piece at a time. '
+                'Each scenario plays the same script in every mode while the '
+                'engine’s frame timings are recorded.',
                 style: theme.textTheme.muted,
               ),
               if (!kReleaseMode && !kProfileMode)
@@ -149,6 +151,21 @@ class _ControlScreen extends StatelessWidget {
   }
 }
 
+/// The device probe in a line: what one screen's blur cost the GPU, and
+/// what the browser says the device is.
+String _probeLine(DeviceProbe device) {
+  final gpu = device.signals['gpuRenderer'];
+  final cores = device.signals['hardwareConcurrency'];
+  return [
+    'One screen blurred at sigma ${DeviceProbe.sigma.round()}: '
+        '${device.blurCostMs.toStringAsFixed(1)} ms of GPU time '
+        '(${device.blurMs.toStringAsFixed(1)} ms with the blur, '
+        '${device.plainMs.toStringAsFixed(1)} without)',
+    if (gpu is String) gpu,
+    if (cores is num) '${cores.round()} cores',
+  ].join(' · ');
+}
+
 class _Results extends StatelessWidget {
   const _Results(this.runner);
 
@@ -175,6 +192,8 @@ class _Results extends StatelessWidget {
           '${results.first.budgetMs.toStringAsFixed(1)} ms per frame',
           style: theme.textTheme.muted,
         ),
+        if (runner.device case final device?)
+          Text(_probeLine(device), style: theme.textTheme.muted),
         for (final scenario in Scenario.values)
           if (results.any((r) => r.scenario == scenario)) ...[
             _ScenarioCard(

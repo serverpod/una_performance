@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 import '../data.dart';
+import 'device.dart';
 import 'stats.dart';
 import 'subject.dart';
 
@@ -44,6 +45,10 @@ class BenchRunner extends ChangeNotifier {
   Refresh? get refresh => _refresh;
   Refresh? _refresh;
 
+  /// The device probe taken at the start of the last run.
+  DeviceProbe? get device => _device;
+  DeviceProbe? _device;
+
   void toggleMode(SubjectMode mode) {
     if (!modes.remove(mode)) modes.add(mode);
     notifyListeners();
@@ -79,6 +84,9 @@ class BenchRunner extends ChangeNotifier {
     _status = 'Measuring the refresh rate';
     notifyListeners();
     final refresh = _refresh = await _measureRefresh();
+    _status = 'Probing the device';
+    notifyListeners();
+    _device = await DeviceProbe.run();
     final pooled = <(SubjectMode, Scenario), List<Measurement>>{};
     final orderedModes = SubjectMode.values.where(modes.contains).toList();
     final orderedScenarios = Scenario.values.where(scenarios.contains).toList();
@@ -157,6 +165,7 @@ class BenchRunner extends ChangeNotifier {
           ? 'profile'
           : 'debug',
       'refresh': _refresh?.toJson(),
+      'device': _device?.toJson(),
       'screen':
           '${size.width.round()}x${size.height.round()} @${view.devicePixelRatio}x',
       'rounds': rounds,
