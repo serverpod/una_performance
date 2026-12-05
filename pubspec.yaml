@@ -1,0 +1,31 @@
+name: una_performance
+description: "Una vs Material: a frame-time benchmark of the same feed and overlays, built three ways."
+
+publish_to: "none"
+
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.14.0 <4.0.0"
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # una comes from git, as in the demo apps; pubspec_overrides.yaml (gitignored)
+  # points it at a checkout beside this one for local work.
+  una:
+    git:
+      url: https://github.com/serverpod/una.git
+      ref: main
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    # Photographs from Unsplash; see assets/images/README.md.
+    - assets/images/
